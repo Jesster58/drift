@@ -6,6 +6,8 @@ A five-wave, real-time arcade shooter written in Blood. Dodge incoming fire, bre
 
 For the graphical sequel, see [Drift II](https://github.com/Jesster58/drift-godot).
 
+**[Download the Linux x86-64 release](https://github.com/Jesster58/drift/releases/latest)** · [Contributing](CONTRIBUTING.md)
+
 ## In flight
 
 ```text
