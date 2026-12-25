@@ -1,0 +1,243 @@
+namespace drift
+
+// A logical lane is three terminal columns wide. The simulation knows nothing
+// about character widths, colors, key codes or wall-clock time.
+pub const LANES: u64 = 17
+pub const FLOOR: u64 = 15
+pub const WAVES: u64 = 5
+pub const PACKS: u64 = 3
+
+@derive(Eq, Copy)
+pub enum Phase { Title, Flying, Paused, Lost, Won }
+
+// A zero strength marks a free slot. For a spark it counts remaining frames.
+@derive(Copy)
+pub struct Body {
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub strength: u64 = 0
+}
+
+// A missile remembers the launch point and the lane chosen at launch.
+@derive(Copy)
+pub struct Missile {
+    pub active: bool = false
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub start: u64 = 0
+    pub row: u64 = 0
+    pub target: u64 = 0
+}
+
+pub const GAP: u64 = 48
+
+pub struct World {
+    pub missiles: [Missile; 6] = [Missile {}; 6]
+    pub grace: u64 = 0
+    pub phase: Phase = Phase.Title
+    pub x: u64 = 8
+    pub lives: u64 = 3
+    pub shield: bool = false
+    pub score: u64 = 0
+    pub wave: u64 = 1
+    pub tick: u64 = 0
+    pub packs: u64 = 0
+    pub cooldown: u64 = 0
+    pub auto_fire: bool = false
+    pub drones: [Body; 15] = [Body {}; 15]
+    pub bolts: [Body; 4] = [Body {}; 4]
+    pub cells: [Body; 15] = [Body {}; 15]
+    pub sparks: [Body; 15] = [Body {}; 15]
+}
+
+pub fn move_left(x: u64) -> u64 {
+    if x == 0 { 0 } else { x - 1 }
+}
+
+pub fn move_right(x: u64) -> u64 {
+    if x >= LANES - 1 { LANES - 1 } else { x + 1 }
+}
+
+// Each squad follows one curved path, three ticks apart. Its leader
+// takes the far slot so the squad can unfold without crossing itself.
+priv fn fly(mut w: World) {
+    let bend: [u64; 13] = [0,1,2,3,3,3,2,2,1,1,2,3,4]
+    for i in 0..w.packs * 5 {
+        let pack = i / 5
+        let slot = i % 5
+        let right = (pack + w.wave) % 2 == 0
+        let order = if right { slot } else { 4 - slot }
+        let arrival = pack * GAP + order * 3
+        if w.tick < arrival { continue }
+        let age = w.tick - arrival
+        // Initialize only once. A destroyed drone must stay destroyed.
+        if age == 0 {
+            let armor = w.wave >= 3 && (slot + pack) % 3 == 0
+            w.drones[i].strength = if w.wave == 5 && i == 12 { 6 } else if armor { 2 } else { 1 }
+        }
+        if w.drones[i].strength == 0 { continue }
+        let home = 1 + slot * 3 + (w.wave + pack * 2) % 3
+        let row = 1 + 2 * pack
+        if age <= 12 {
+            w.drones[i].x = if right { 16 - age } else { age }
+            w.drones[i].y = row - 1 + bend[age]
+        } else if age < 24 {
+            let origin: u64 = if right { 4 } else { 12 }
+            w.drones[i].x = (origin * (24 - age) + home * (age - 12) + 6) / 12
+            w.drones[i].y = row + (24 - age) / 3
+        } else {
+            let phase = w.tick / 16 % 4
+            w.drones[i].x = if phase == 1 { home + 1 } else if phase == 3 { home - 1 } else { home }
+            w.drones[i].y = row
+        }
+    }
+}
+
+priv fn spawn(mut w: World) {
+    w.packs += 1
+    fly(mut w)
+}
+
+pub fn begin(mut w: World) {
+    w = World { phase: .Flying }
+    spawn(mut w)
+}
+
+priv fn shoot(mut w: World) {
+    if w.cooldown != 0 { return }
+    for shot in mut w.bolts {
+        if shot.strength == 0 {
+            shot = Body { x: w.x, y: FLOOR - 1, strength: 1 }
+            w.cooldown = 4
+            return
+        }
+    }
+}
+
+// Resolve after each side moves. Otherwise a shot and a descending drone
+// could trade places in a single tick without registering a hit.
+priv fn impacts(mut w: World) {
+    for shot in mut w.bolts {
+        if shot.strength == 0 { continue }
+        for j in 0..w.drones.len() {
+            let d = w.drones[j]
+            if d.strength == 0 || d.x != shot.x || d.y != shot.y { continue }
+            shot.strength = 0
+            let damage: u64 = if w.shield { 2 } else { 1 }
+            if d.strength <= damage {
+                w.drones[j].strength = 0
+                w.score += 10
+                w.sparks[j] = Body { x: d.x, y: d.y, strength: 4 }
+                if (j % 5 + w.wave) % 3 == 0 { w.cells[j] = d }
+            } else {
+                w.drones[j].strength -= damage
+            }
+            break
+        }
+    }
+}
+
+priv fn salvage(mut w: World) {
+    for i in 0..w.cells.len() {
+        if w.sparks[i].strength > 0 { w.sparks[i].strength -= 1 }
+        if w.cells[i].strength == 0 { continue }
+        if w.cells[i].y == FLOOR {
+            w.cells[i].strength = 0
+            continue
+        }
+        if w.tick % 3 == 0 { w.cells[i].y += 1 }
+        if w.cells[i].y == FLOOR && w.cells[i].x == w.x {
+            w.score += 25
+            w.shield = true
+            w.cells[i].strength = 0
+        }
+    }
+}
+
+priv fn barrage(mut w: World) {
+    if w.grace > 0 { w.grace -= 1 }
+    if w.tick % 2 == 0 {
+        for b in mut w.missiles {
+            if !b.active { continue }
+            b.y += 1
+            // Weighted average reaches the locked lane exactly on row 15.
+            let span = FLOOR - b.row
+            b.x = (b.start * (FLOOR - b.y) + b.target * (b.y - b.row) + span / 2) / span
+            if b.y == FLOOR {
+                b.active = false
+                if b.x == w.x && w.grace == 0 {
+                    if w.shield {
+                        w.shield = false
+                    } else {
+                        w.lives -= 1
+                        if w.lives == 0 { w.phase = .Lost }
+                    }
+                    w.grace = 12
+                }
+            }
+        }
+    }
+    let period = 36 - 4 * w.wave
+    if w.tick < 40 || (w.tick - 40) % period != 0 || w.lives == 0 { return }
+    let volley = (w.tick - 40) / period
+    let count: u64 = 0
+    for offset in 0..15 {
+        let d = w.drones[(volley * 7 + offset) % 15]
+        if d.strength == 0 { continue }
+        for b in mut w.missiles {
+            if b.active { continue }
+            b = Missile { active: true, start: d.x, row: d.y, x: d.x, y: d.y,
+                target: if count == 0 { w.x } else { d.x } }
+            count += 1
+            break
+        }
+        if w.wave < 3 || count == 2 { break }
+    }
+}
+
+@derive(Copy)
+pub struct Controls { pub left: bool = false, pub right: bool = false, pub fire: bool = false }
+
+// A tick is always 50 ms of game time. Both interactive play and tests enter
+// here. Input is sampled once, so terminal repeat rates cannot change game speed.
+pub fn step(mut w: World, keys: Controls) {
+    if w.phase != .Flying { return }
+    w.tick += 1
+    if keys.left && !keys.right { w.x = move_left(w.x) }
+    if keys.right && !keys.left { w.x = move_right(w.x) }
+    if w.cooldown > 0 { w.cooldown -= 1 }
+    salvage(mut w)
+    for shot in mut w.bolts {
+        if shot.strength == 0 { continue }
+        if shot.y == 0 {
+            shot.strength = 0
+        } else {
+            shot.y -= 1
+        }
+    }
+    if keys.fire || w.auto_fire { shoot(mut w) }
+    impacts(mut w)
+
+    if w.packs < PACKS && w.tick % GAP == 0 { spawn(mut w) } else { fly(mut w) }
+    impacts(mut w)
+    barrage(mut w)
+    if w.phase == .Lost { return }
+
+    // Let the last salvage reach the player before recycling the wave.
+    if w.packs < PACKS || w.tick < GAP * 2 + 12 { return }
+    for i in 0..w.drones.len() {
+        if w.drones[i].strength > 0 || w.cells[i].strength > 0 || w.sparks[i].strength > 0 { return }
+    }
+    if w.wave == WAVES {
+        w.phase = .Won
+    } else {
+        w.wave += 1
+        w.missiles = [Missile {}; 6]
+        w.grace = 0
+        w.tick = 0
+        w.packs = 0
+        w.bolts = [Body {}; 4]
+        w.cooldown = 0
+        spawn(mut w)
+    }
+}

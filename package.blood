@@ -1,0 +1,7 @@
+Package {
+    name: "drift"
+    version: "0.1.0"
+    entry: "drift.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "terminal", source: .Blood, allow_ffi: true, caps: [.Env] }]
+}

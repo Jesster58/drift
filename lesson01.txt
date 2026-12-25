@@ -1,0 +1,67 @@
+namespace drift
+
+// Columns start at zero. A width of 21 gives us positions 0 through 20.
+pub const WIDTH: u64 = 21
+
+// x is the current column. The value after -> is the type we return.
+// A u64 cannot hold a negative number, so check the wall before subtracting.
+pub fn move_left(x: u64) -> u64 {
+    if x == 0 {
+        0
+    } else {
+        x - 1
+    }
+}
+
+// Derive the right wall from WIDTH so both movement and drawing agree.
+pub fn move_right(x: u64) -> u64 {
+    let last = WIDTH - 1
+    if x >= last {
+        last
+    } else {
+        x + 1
+    }
+}
+
+// Build one frame as text. Keeping printing separate lets tests inspect it.
+pub fn ship_row(x: u64) -> str {
+    let row = ""
+    // The range excludes WIDTH. Each pass appends exactly one character.
+    for col in 0..WIDTH {
+        row.push(if col == x { "A" } else { "." })
+    }
+    // Blood returns the final expression in the function.
+    row
+}
+
+// main is where the program starts. It needs terminal output (Stdio).
+// Each ? passes an output failure back to the caller as an IoError.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // Each line is a snapshot of the same ship at a different time.
+    let x = WIDTH / 2
+    std.sys.Stdio.write_out("Start  ${ship_row(x)}\n")?
+
+    // Movement returns a new position. Assign it back to x to keep it.
+    x = move_left(x)
+    std.sys.Stdio.write_out("Left   ${ship_row(x)}\n")?
+
+    x = move_right(x)
+    std.sys.Stdio.write_out("Right  ${ship_row(x)}\n")?
+}
+
+// Run these examples with 'blood test'. Each assertion must be true.
+test "ship starts in the center" {
+    assert ship_row(WIDTH / 2) == "..........A.........."
+}
+
+test "ship moves left and stops at the left wall" {
+    assert move_left(10) == 9
+    assert move_left(1) == 0
+    assert move_left(0) == 0
+}
+
+test "ship moves right and stops at the right wall" {
+    assert move_right(10) == 11
+    assert move_right(19) == 20
+    assert move_right(20) == 20
+}

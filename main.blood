@@ -1,0 +1,131 @@
+namespace drift
+
+pub const TICK_NS: u64 = 50_000_000
+
+// Keep session state separate so restarting clears the world but keeps best.
+pub struct Session {
+    pub world: World = World {}
+    pub best: u64 = 0
+    pub keys: Controls = Controls {}
+    pub quit: bool = false
+}
+
+priv fn clear_input(mut s: Session) {
+    s.keys = Controls {}
+}
+
+pub fn advance(mut s: Session) {
+    let paused = s.world.phase == .Paused
+    if paused { s.world.phase = .Flying }
+    step(mut s.world, s.keys)
+    if paused && s.world.phase == .Flying { s.world.phase = .Paused }
+    if s.world.score > s.best { s.best = s.world.score }
+    clear_input(mut s)
+}
+
+pub fn press(mut s: Session, key: u32) {
+    let phase = s.world.phase
+    if key == 'q' || key == 'Q' || key == 3 {
+        s.quit = true
+        return
+    }
+    if phase != .Flying && (key == 'r' || key == 'R' || (phase != .Paused && key == terminal.KEY_ENTER)) {
+        begin(mut s.world)
+        clear_input(mut s)
+        return
+    }
+    if phase == .Title && (key == 'n' || key == 'N') {
+        begin(mut s.world)
+        s.world.phase = .Paused
+        return
+    }
+    if phase != .Flying && phase != .Paused { return }
+    if key == 'p' || key == 'P' {
+        s.world.phase = if phase == .Flying { .Paused } else { .Flying }
+        clear_input(mut s)
+        return
+    }
+    if key == 'f' || key == 'F' {
+        s.world.auto_fire = !s.world.auto_fire
+        return
+    }
+    if key == 'a' || key == 'A' || key == terminal.KEY_LEFT {
+        s.keys.left = true
+    } else if key == 'd' || key == 'D' || key == terminal.KEY_RIGHT {
+        s.keys.right = true
+    } else if key == ' ' {
+        s.keys.fire = true
+    } else if key != 'n' && key != 'N' {
+        return
+    }
+    if phase == .Paused { advance(mut s) }
+}
+
+priv fn play(mut h: terminal.Host) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let size = h.size()
+    let u = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor }, size.ws_col, size.ws_row)
+    let s = Session {}
+    let input: [u8; 1024] = [0; 1024]
+    let revision: u64 = 0
+    let redraw = true
+    let due = h.now() + TICK_NS
+    while !s.quit {
+        if redraw {
+            draw(mut u.grid, s.world, s.best)
+            revision += 1
+            let bytes = u.present(revision)
+            if !h.show(mut u, bytes) { return false }
+            redraw = false
+        }
+        // The host sleeps until input or a deadline. Menus have no game clock.
+        let running = s.world.phase == .Flying
+        let deadline = if running { due } else { h.now() + 1_000_000_000 }
+        let n = h.read(u.wait_deadline(deadline), mut input)
+        if n < 0 { return false }
+        u.keys_from_host(h)
+        loop {
+            let event = u.read_event(input[0..n.to_u64()])
+            if event is .None { break }
+            if event is .Key { code, mods, kind, .. } {
+                if kind == terminal.KEY_RELEASE { continue }
+                if code == 'c' && (mods & terminal.MOD_CTRL) != 0 { s.quit = true }
+                if code == 'q' || code == 'Q' || code == 3 { s.quit = true }
+                if u.grid.cols >= COLS && u.grid.rows >= ROWS {
+                    let before = s.world.phase
+                    press(mut s, code)
+                    // Steering and firing in flight show up on the next tick.
+                    if before != .Flying || s.world.phase != .Flying { redraw = true }
+                }
+            } else if event is .Resize { .. } {
+                if (u.grid.cols < COLS || u.grid.rows < ROWS) && s.world.phase == .Flying {
+                    s.world.phase = .Paused
+                    clear_input(mut s)
+                }
+                redraw = true
+            }
+        }
+        let now = h.now()
+        if !running { due = now + TICK_NS }
+        // Catch up briefly after scheduling delays. Discard long stalls rather
+        // than simulating seconds of unseen damage when a laptop wakes up.
+        let count: u64 = 0
+        while s.world.phase == .Flying && now >= due && count < 3 {
+            advance(mut s)
+            due += TICK_NS
+            count += 1
+            redraw = true
+        }
+        if due <= now { due = now + TICK_NS }
+    }
+    true
+}
+
+pub fn main() -> u8 {
+    provide { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+        let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, probes: false, kitty: false })
+        // Consume the linear host exactly once, including on read/write errors.
+        let ok = h.is_tty() && play(mut h)
+        let status = h.close()
+        if ok && status == 0 { 0 } else { 1 }
+    }
+}

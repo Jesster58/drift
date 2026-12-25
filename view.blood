@@ -1,0 +1,111 @@
+namespace drift
+
+// Only the view translates lanes and depth into screen cells.
+pub const COLS: u64 = LANES * 3 + 4
+pub const ROWS: u64 = FLOOR + 7
+priv const INK: u32 = 0x0b1326
+priv const PANEL: u32 = 0x14223c
+priv const MINT: u32 = 0x58f4cd
+priv const ICE: u32 = 0xdcecff
+priv const DIM: u32 = 0x7897bf
+priv const GOLD: u32 = 0xffcf69
+priv const CORAL: u32 = 0xff7793
+
+priv fn pen(fg: u32, bg: u32) -> terminal.Style {
+    terminal.style_fg_bg(terminal.hex_color(fg), terminal.hex_color(bg))
+}
+
+priv fn label(mut g: terminal.Grid, x: u64, y: u64, s: str, fg: u32, bg: u32) {
+    let _ = terminal.put_str(mut g, x, y, s, pen(fg, bg))
+}
+
+// All text centered by this helper is single-column ASCII.
+priv fn center(mut g: terminal.Grid, x: u64, y: u64, s: str, color: u32) {
+    label(mut g, x + (COLS - s.len()) / 2, y, s, color, INK)
+}
+
+priv fn strip(mut g: terminal.Grid, x: u64, y: u64, bg: u32) {
+    label(mut g, x, y, "                                                       ", bg, bg)
+}
+
+priv fn cover(mut g: terminal.Grid, x: u64, y: u64, w: World) {
+    if w.phase == .Paused {
+        strip(mut g, x, y + 21, INK)
+        center(mut g, x, y + 21, "PAUSED  t=${w.tick}   P resume   N tick   A/D/Space step", GOLD)
+        return
+    }
+    for row in 5..15 { strip(mut g, x, y + row, INK) }
+    if w.phase == .Title {
+        center(mut g, x, y + 6, "###   ###   ###  ####  #####", MINT)
+        center(mut g, x, y + 7, "#  #  #  #   #   #       #  ", MINT)
+        center(mut g, x, y + 8, "#  #  ###    #   ###     #  ", ICE)
+        center(mut g, x, y + 9, "#  #  # #    #   #       #  ", ICE)
+        center(mut g, x, y + 10, "###   #  #  ###  #       #  ", DIM)
+        center(mut g, x, y + 12, "SALVAGE PATROL   /   FIVE WAVES", GOLD)
+        center(mut g, x, y + 14, "[ ENTER ] Launch     [ N ] Step mode", ICE)
+        center(mut g, x, y + 16, "Dodge red shots and clear the squadrons", DIM)
+    } else {
+        center(mut g, x, y + 8, if w.phase == .Won { "SECTOR CLEAR" } else { "SIGNAL LOST" }, GOLD)
+        center(mut g, x, y + 10, "Final score   ${w.score}", ICE)
+        center(mut g, x, y + 12, "[ R ] Fly again     [ Q ] Quit", MINT)
+    }
+}
+
+pub fn draw(mut g: terminal.Grid, w: World, best: u64) {
+    terminal.clear(mut g)
+    if g.cols < COLS || g.rows < ROWS {
+        label(mut g, 0, 0, "Resize to 55 x 22  /  Q quits", GOLD, INK)
+        return
+    }
+    let x = (g.cols - COLS) / 2
+    let y = (g.rows - ROWS) / 2
+    for r in 0..ROWS {
+        strip(mut g, x, y + r, if r < 2 || r >= 19 { PANEL } else { INK })
+    }
+    label(mut g, x + 2, y, "D R I F T", MINT, PANEL)
+    label(mut g, x + 15, y, "WAVE  /5", ICE, PANEL)
+    let _ = terminal.put_u64(mut g, x + 20, y, 1, w.wave, pen(ICE, PANEL))
+    label(mut g, x + 28, y, "SCORE", GOLD, PANEL)
+    let _ = terminal.put_u64(mut g, x + 34, y, 1, w.score, pen(GOLD, PANEL))
+    label(mut g, x + 42, y, "BEST", DIM, PANEL)
+    let _ = terminal.put_u64(mut g, x + 47, y, 1, best, pen(DIM, PANEL))
+    label(mut g, x + 2, y + 1, "HULL", CORAL, PANEL)
+    let _ = terminal.put_u64(mut g, x + 7, y + 1, 1, w.lives, pen(CORAL, PANEL))
+    label(mut g, x + 15, y + 1, if w.shield { "SHIELD ON" } else { "SHIELD --" }, MINT, PANEL)
+    label(mut g, x + 28, y + 1, if w.auto_fire { "AUTO ON" } else { "AUTO OFF" }, DIM, PANEL)
+    label(mut g, x + 42, y + 1, "SQD   /3", ICE, PANEL)
+    let _ = terminal.put_u64(mut g, x + 47, y + 1, 1, w.packs, pen(ICE, PANEL))
+    // A deterministic star field moves without storing a particle list.
+    for i in 0..26 {
+        let sy = (i * 7 + w.tick / (5 + i % 3)) % (FLOOR + 1)
+        label(mut g, x + 2 + (i * 19) % 51, y + 2 + sy, ".", 0x344963, INK)
+    }
+    for b in w.cells {
+        if b.strength > 0 { label(mut g, x + 3 + b.x * 3, y + 2 + b.y, "+", GOLD, INK) }
+    }
+    for b in w.drones {
+        if b.strength == 1 { label(mut g, x + 2 + b.x * 3, y + 2 + b.y, "<v>", CORAL, INK) }
+        if b.strength >= 2 { label(mut g, x + 2 + b.x * 3, y + 2 + b.y, "[W]", GOLD, INK) }
+    }
+    for b in w.bolts {
+        if b.strength > 0 { label(mut g, x + 3 + b.x * 3, y + 2 + b.y, "|", MINT, INK) }
+    }
+    for b in w.sparks {
+        if b.strength > 0 {
+            label(mut g, x + 2 + b.x * 3, y + 2 + b.y, if b.strength > 2 { "*#*" } else { ". ." }, GOLD, INK)
+        }
+    }
+    label(mut g, x + 2 + w.x * 3, y + 2 + FLOOR, if w.shield { "(A)" } else { "/A\\" }, MINT, INK)
+    if w.grace > 0 { label(mut g, x + 2 + w.x * 3, y + 2 + FLOOR, "{A}", GOLD, INK) }
+    label(mut g, x + 2, y + 18, "---------------------------------------------------", 0x304568, INK)
+    for b in w.missiles {
+        if b.active {
+            if b.y > b.row { label(mut g, x + 3 + b.x * 3, y + 2 + b.y, "v", CORAL, INK) }
+            label(mut g, x + 2 + b.target * 3, y + 18, ">!<", CORAL, INK)
+        }
+    }
+    label(mut g, x + 2, y + 19, "A D  steer    SPACE  fire    F  auto    P  pause", ICE, PANEL)
+    label(mut g, x + 2, y + 20, "v  enemy fire    >!<  dodge lane    +  shield", DIM, PANEL)
+    label(mut g, x + 2, y + 21, "Q  quit       N  step       R  restart when paused", DIM, PANEL)
+    if w.phase != .Flying { cover(mut g, x, y, w) }
+}

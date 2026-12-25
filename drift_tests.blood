@@ -1,0 +1,127 @@
+namespace drift
+
+test "steer from center and stop at both walls" {
+    let w = World {}
+    begin(mut w)
+    assert w.x == LANES / 2
+    for _ in 0..20 { step(mut w, Controls { left: true }) }
+    assert w.x == 0
+    for _ in 0..20 { step(mut w, Controls { right: true }) }
+    assert w.x == LANES - 1
+}
+
+test "an idle game loses without unsigned underflow" {
+    let w = World {}
+    begin(mut w)
+    for _ in 0..200 { step(mut w, Controls {}) }
+    assert w.phase == .Lost && w.lives == 0 && w.tick == 124
+}
+
+test "a shot hits before a drone can swap places with it" {
+    let w = World { phase: .Flying, tick: 9 }
+    w.drones[0] = Body { x: 8, y: 7, strength: 1 }
+    w.bolts[0] = Body { x: 8, y: 8, strength: 1 }
+    step(mut w, Controls {})
+    assert w.score == 10 && w.bolts[0].strength == 0
+    step(mut w, Controls {})
+    assert w.score == 10
+}
+
+test "squad leaders enter first and settle into a row" {
+    let w = World {}
+    begin(mut w)
+    assert w.drones[4].strength == 1 && w.drones[3].strength == 0
+    for _ in 0..39 { step(mut w, Controls {}) }
+    for i in 0..5 { assert w.drones[i].y == 1 && w.drones[i].strength == 1 }
+    assert w.lives == 3
+}
+
+test "move one lane after the lock to dodge the first shot" {
+    let w = World {}
+    begin(mut w)
+    for _ in 0..40 { step(mut w, Controls {}) }
+    assert w.missiles[0].active && w.missiles[0].target == 8
+    step(mut w, Controls { right: true })
+    for _ in 0..27 { step(mut w, Controls {}) }
+    assert w.lives == 3 && !w.missiles[0].active
+    w.shield = true
+    for _ in 0..32 { step(mut w, Controls {}) }
+    assert !w.shield && w.lives == 3
+}
+
+test "overlapping missiles consume one shield and no hull" {
+    let w = World { phase: .Flying, tick: 29 }
+    w.cells[0] = Body { x: 8, y: 14, strength: 1 }
+    w.missiles[0] = Missile { active: true, target: 8, y: 14 }
+    w.missiles[1] = w.missiles[0]
+    step(mut w, Controls {})
+    assert w.score == 25 && !w.shield && w.lives == 3 && w.grace == 12
+}
+
+test "pause, single step and restart preserve only the session record" {
+    let s = Session {}
+    press(mut s, 'n')
+    assert s.world.phase == .Paused
+    press(mut s, 'a')
+    assert s.world.tick == 1 && s.world.x == 7
+    step(mut s.world, Controls {})
+    assert s.world.tick == 1
+    s.world.score = 50
+    press(mut s, 'n')
+    press(mut s, 'r')
+    assert s.world.phase == .Flying && s.world.tick == 0
+    assert s.world.score == 0 && s.best == 50 && s.world.x == 8
+}
+
+test "auto fire recycles four slots and respects the cooldown" {
+    let w = World { phase: .Flying, auto_fire: true }
+    for _ in 0..13 { step(mut w, Controls {}) }
+    for b in w.bolts { assert b.strength == 1 }
+    assert w.bolts[0].y == 2 && w.bolts[3].y == 14
+    for _ in 0..4 { step(mut w, Controls {}) }
+    assert w.bolts[0].y == 14
+}
+
+priv fn danger(w: World, lane: u64) -> bool {
+    for b in w.missiles {
+        if b.active && b.y >= 13 && b.target == lane { return true }
+    }
+    false
+}
+
+// The pilot uses only ordinary controls and the same warnings as the player.
+test "a full five-wave flight is winnable with ordinary inputs" {
+    let w = World {}
+    begin(mut w)
+    for _ in 0..4000 {
+        if w.phase != .Flying { break }
+        let target = w.x
+        for d in w.drones {
+            if d.strength > 0 {
+                target = d.x
+                break
+            }
+        }
+        let next = if target < w.x { move_left(w.x) } else if target > w.x { move_right(w.x) } else { w.x }
+        if danger(w, next) {
+            next = if w.x > 0 && !danger(w, move_left(w.x)) { move_left(w.x) } else { move_right(w.x) }
+        }
+        step(mut w, Controls { left: next < w.x, right: next > w.x, fire: true })
+    }
+    assert w.phase == .Won
+    assert w.wave == 5 && w.score >= 750
+}
+
+test "the walkthrough's first shot destroys the center drone on tick fourteen" {
+    let s = Session {}
+    press(mut s, 'n')
+    press(mut s, ' ')
+    assert s.world.bolts[0].y == 14
+    for _ in 0..12 { press(mut s, 'n') }
+    assert s.world.tick == 13 && s.world.score == 0
+    press(mut s, 'n')
+    assert s.world.tick == 14 && s.world.score == 10
+    assert s.world.cells[2].strength == 1 && s.world.phase == .Paused
+    for _ in 0..40 { press(mut s, 'n') }
+    assert s.world.tick == 54 && s.world.score == 35 && s.world.shield
+}
