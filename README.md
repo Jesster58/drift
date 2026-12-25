@@ -4,6 +4,35 @@ A five-wave, real-time arcade shooter written in Blood. Dodge incoming fire, bre
 
 For the graphical sequel, see [Drift II](https://github.com/Jesster58/drift-godot).
 
+## In flight
+
+```text
+  D R I F T    WAVE 1/5     SCORE 65      BEST 65
+  HULL 3       SHIELD ON    AUTO ON       SQD  2/3
+      .            .                        .
+        <v>               .|       <v> .    <v>     .
+        .            .
+                       <v>
+                                <v>
+            .            . |                      .
+       .      <v>               .            .
+              .            .            .
+
+                           |
+                  .            .
+             .                        .            .
+                    .            .            .
+  .                        |
+                           v
+                          (A)
+  ------------------------>!<------------------------
+  A D  steer    SPACE  fire    F  auto    P  pause
+  v  enemy fire    >!<  dodge lane    +  shield
+   PAUSED  t=66   P resume   N tick   A/D/Space step
+```
+
+On tick 66, the incoming missile is one row above the ship. Move left or right to dodge it.
+
 ## Fly now
 
 Install [Blood](https://github.com/anomalyco/blood) 0.0.21 and give the game at least **55 columns by 22 rows**. Use a truecolor terminal for the intended palette.
