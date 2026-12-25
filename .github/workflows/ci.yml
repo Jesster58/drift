@@ -1,0 +1,30 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.21
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-linux-x86_64.tar.gz -o blood.tar.gz
+          echo 'd04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c  blood.tar.gz' | sha256sum -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+          clang --version
+      - name: Test and compile the terminal game
+        run: |
+          blood --version
+          blood pkg fetch
+          blood test --engine native
+          blood check
+          blood lint main.blood world.blood view.blood drift_tests.blood
+          blood build --release

@@ -1,5 +1,7 @@
 # Drift | Salvage Patrol
 
+[![CI](https://github.com/Jesster58/drift/actions/workflows/ci.yml/badge.svg)](https://github.com/Jesster58/drift/actions/workflows/ci.yml)
+
 A five-wave, real-time arcade shooter written in Blood. Dodge incoming fire, break drone formations, and steer under falling power cells. The same simulation runs live, one tick at a time, or inside tests.
 
 For the graphical sequel, see [Drift II](https://github.com/Jesster58/drift-godot).
