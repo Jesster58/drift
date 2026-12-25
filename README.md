@@ -93,3 +93,7 @@ blood build --release
 ```
 
 The file list scopes lint to Drift. An unrestricted lint also reports advice in the upstream terminal package. The executable runs directly without a compiler, package fetch, network service or external art files.
+
+## License
+
+The original code and game assets are available under the [MIT License](LICENSE). Third-party components retain their own licenses. See the notices folder in each Linux download.
